@@ -1,4 +1,4 @@
-#	minFragLen=150	maxFragLen=40000	maxLBrownEst=1500000	binsize=20000	removeb2b=True	removeAdjacent=True	rmapfile=./Digest_Human_HindIII_chr20and21.rmap	baitmapfile=./Digest_Human_HindIII_baitID_chr20and21.baitmap
+#	minFragLen=150	maxFragLen=40000	maxLBrownEst=1500000	binsize=20000	removeb2b=True	removeAdjacent=True	rmapfile=./h19_chr20and21.rmap	baitmapfile=./h19_chr20and21.baitmap
 403463	403461	7869
 403463	403465	5827
 403463	403466	11771

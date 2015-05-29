@@ -1,4 +1,4 @@
-#	minFragLen=150	maxFragLen=40000	maxLBrownEst=1500000	binsize=20000	removeb2b=True	removeAdjacent=True	rmapfile=./Digest_mm9_HindIII_chr18and19.rmap	baitmapfile=./Digest_mm9_HindIII_baitID_chr18and19.baitmap
+#	minFragLen=150	maxFragLen=40000	maxLBrownEst=1500000	binsize=20000	removeb2b=True	removeAdjacent=True	rmapfile=./mm9_chr18and19.rmap	baitmapfile=./mm9_chr18and19.baitmap
 348384	348382	8340
 348384	348381	12013
 348384	348380	13962
