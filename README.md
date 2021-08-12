@@ -20,6 +20,10 @@ Please refer to the Chicago R package vignette and the chicagoTools README file 
 
 *News*
 
+- Check out our [Nature Protocols article](https://www.nature.com/articles/s41596-021-00567-5): Freire-Pritchett P / Ray-Jones H,  Della Rosa M, Eijsbouts CQ, Orchard WR, Wingett SW, Wallace C, Cairns J, Spivakov M* / Malysheva V*. Detecting chromosomal interactions in Capture Hi-C data with CHiCAGO and companion tools. Nat Protocols. 2021. https://doi.org/10.1038/s41596-021-00567-5
+
+- Please note a typo in the paper: the recommended maxFragLen for four-cutters should be 1200bp not 12000bp (as below).
+
 - A new version of bam2chicago script is released, bam2chicago_V02.sh, with improved usability and compatibility with HiCUP combinations script. Thanks to Richard Thompson for contributing further usability improvements to bam2chicago and bam2chicago_V02.
 
 - Suggested parameter set for four-cutters (tested with DpnII): maxLBrownEst=75000, binsize=1500, minFragLen=75, maxFragLen=1200.
