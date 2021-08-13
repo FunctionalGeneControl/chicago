@@ -14,7 +14,7 @@ Please refer to the Chicago R package vignette and the chicagoTools README file 
 
 *Compatibility notices*
 
-- CHiCAGO is not compatible with R package Delaporte v2.3.0. The compatibility issue has been kindly fixed but Delaporte package author in all subsequent versions.
+- CHiCAGO is not compatible with R package Delaporte v2.3.0. The compatibility issue has been kindly fixed by Delaporte package author Avraham Adler in all subsequent versions.
 
 - CHiCAGO is currently not compatible with bedtools v2.26 due to BED format compliance checking introduced in this version. Please do not upgrade from v2.25 while we are working to resolve this issue.
 
