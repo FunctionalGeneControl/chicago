@@ -14,15 +14,19 @@ Please refer to the Chicago R package vignette and the chicagoTools README file 
 
 *Compatibility notices*
 
-- CHiCAGO is not compatible with R package Delaporte v2.3.0. The compatibility issue has been kindly fixed but Delaporte package author in all subsequent versions.
+- CHiCAGO is not compatible with R package Delaporte v2.3.0. The compatibility issue has been kindly fixed by Delaporte package author Avraham Adler in all subsequent versions.
 
 - CHiCAGO is currently not compatible with bedtools v2.26 due to BED format compliance checking introduced in this version. Please do not upgrade from v2.25 while we are working to resolve this issue.
 
 *News*
 
-- A new version of bam2chicago script is released, bam2chicago_V02.sh, with improved usability and compatibility with HiCUP combinations script. 
+- Check out our [Nature Protocols article](https://www.nature.com/articles/s41596-021-00567-5): Freire-Pritchett P / Ray-Jones H,  Della Rosa M, Eijsbouts CQ, Orchard WR, Wingett SW, Wallace C, Cairns J, Spivakov M* / Malysheva V*. Detecting chromosomal interactions in Capture Hi-C data with CHiCAGO and companion tools. Nat Protocols. 2021. https://doi.org/10.1038/s41596-021-00567-5
 
-- Suggested parameter set for four-cutters (tested with DpnII): MaxLBrownEst=75000, binsize=1500, minFragLen=75, maxFragLen=1200.
+- Please note a typo in the paper: the recommended maxFragLen for four-cutters should be 1200bp not 12000bp (as below).
+
+- A new version of bam2chicago script is released, bam2chicago_V02.sh, with improved usability and compatibility with HiCUP combinations script. Thanks to Richard Thompson for contributing further usability improvements to bam2chicago and bam2chicago_V02.
+
+- Suggested parameter set for four-cutters (tested with DpnII): maxLBrownEst=75000, binsize=1500, minFragLen=75, maxFragLen=1200.
 
 - Check out Chicdiff, our new differential caller for Capture Hi-C data that works jointly with Chicago. Chicdiff is available on [github](https://github.com/RegulatoryGenomicsGroup/chicdiff/) and is presented in [this paper](https://doi.org/10.1093/bioinformatics/btz450): Cairns J / Orchard W / Malysheva V, Spivakov M. Chicdiff: a computational pipeline for detecting differential chromosomal interactions in Capture Hi-C data. Bioinformatics. 2019. AOP: btz450. 
 
@@ -60,12 +64,8 @@ If you encounter any problems, please [post an issue](https://bitbucket.org/chic
 
 *Contact information*
 
-Chicago is mainly developed and maintained by:
+Chicago was originally developed by Jonathan Cairns, Paula Freire Pritchett, Steven Wingett and Mikhail Spivakov ([mikhail.spivakov@lms.mrc.ac.uk](mailto:mikhail.spivakov@lms.mrc.ac.uk)), with recent modifications and parameter tuning by Valeriya Malysheva, Helen Ray-Jones and Monica Della Rosa.
 
-- Jonathan Cairns 
-- Paula Freire Pritchett
-- Steven Wingett
-- Mikhail Spivakov ([mikhail.spivakov@lms.mrc.ac.uk](mailto:mikhail.spivakov@lms.mrc.ac.uk))
 
 CHiCAGO was developed at the Regulatory Genomics Group, Babraham Institute, Cambridge UK. From July 2018, the group is based at MRC London Institute of Medical Sciences in London, where it is known as [Functional Gene Control](http://www.lms.mrc.ac.uk/groups/functional-gene-control) group.
 
