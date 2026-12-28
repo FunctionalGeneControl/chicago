@@ -1,6 +1,7 @@
 #! /usr/bin/env python
 from __future__ import print_function
 import getopt
+import math
 import sys
 import random
 import fnmatch
@@ -45,13 +46,13 @@ except getopt.GetoptError:
 
 for opt, arg in opts:
   if opt in ('--minFragLen', '-m'):
-    minFragLen = int(arg)
+    minFragLen = int(float(arg))
   elif opt in ('--maxFragLen', '-x'):
-    maxFragLen = int(arg)
+    maxFragLen = int(float(arg))
   elif opt in ('--maxLBrownEst', '-l'):
-    maxLBrownEst = int(arg)
+    maxLBrownEst = int(float(arg))
   elif opt in ('--binsize', '-b'):
-    binsize = int(arg)
+    binsize = int(float(arg))
   elif opt == '--removeb2b':
     removeB2B = str2bool(arg)
   elif opt == '--removeAdjacent':
@@ -135,7 +136,7 @@ for line in a:
   if len(l)!=4:
     print("Error: rmap file should have 4 columns: <chr> <start> <end> <id>. Got %d:" % len(l))
     print(l)
-    sys.exit(0)
+    sys.exit(1)
   chr.append(l[0])
   st.append(int(l[1]))
   end.append(int(l[2]))
@@ -183,14 +184,12 @@ del bid0
 
 print("Sorting rmap...")
 
-oldchr = chr
-oldst = st
-chr = [x for (x,y) in sorted(zip(oldchr, oldst))]
-st = [y for (x,y) in sorted(zip(oldchr, oldst))]
-end = [z for (x,y,z) in sorted(zip(oldchr, oldst, end))]
-id = [z for (x,y,z) in sorted(zip(oldchr, oldst, id))]
-del oldchr
-del oldst
+order = sorted(range(len(st)), key=lambda idx: (chr[idx], st[idx]))
+chr = [chr[idx] for idx in order]
+st = [st[idx] for idx in order]
+end = [end[idx] for idx in order]
+id = [id[idx] for idx in order]
+del order
 
 ### make NPerBinFile
 
@@ -212,8 +211,8 @@ for i in range(len(st)):
   if not id[i] in bid:
     continue
 
-  n = [0]*int(round(float(maxLBrownEst)//binsize))
-  for j in range(i-1,0,-1):
+  n = [0]*int(math.ceil(float(maxLBrownEst)/binsize))
+  for j in range(i-1,-1,-1):
    if chr[j] != chr[i]:
      break
    if removeB2B:
@@ -278,14 +277,14 @@ of.write("#\tmaxLBrownEst=%d\tbinsize=%d\trmapfile=%s\tbaitmapfile=%s\n" % (maxL
 
 for i in range(len(st)):
 
-  n = [0]*int(round(float(maxLBrownEst)//binsize))
+  n = [0]*int(math.ceil(float(maxLBrownEst)/binsize))
 
   if removeAdjacent:
     iSt=i-2
   else:
     iSt=i-1
 
-  for j in range(iSt,0,-1):
+  for j in range(iSt,-1,-1):
    if chr[j] != chr[i]:
     break
    d = (st[i]+end[i])//2-(st[j]+end[j])//2

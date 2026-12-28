@@ -72,7 +72,7 @@ library(Chicago)
 
 expit <- function(x)
 {
-  exp(x)/(1+exp(x))
+  1 / (1 + exp(-x))
 }
 
 ##parse input files

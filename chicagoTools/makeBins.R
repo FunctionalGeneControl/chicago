@@ -112,13 +112,18 @@ makeBins2 = function(test, bm, binsize=5000, st="V2", end="V3", verbose=F){
       if (verbose){
         message("previ=", previ, " i=",i, " k=", k, " test[[end]][i-1]-test[[st]][previ]=", test[[end]][i-1]-test[[st]][previ], " test$chr[i]=", test$chr[i], " prevchr=", prevchr)   
       }
-      bins[previ:(i-1)]=k
-      if(test$isBaited[i]){
-        if (verbose){
-          message("previ=", previ, " i=",i, " k=", k, " test[[end]][i]-test[[st]][previ]=", test[[end]][i]-test[[st]][previ], " test$chr[i]=", test$chr[i], " prevchr=", prevchr, " isBaited=", test$isBaited[i])   
+      if (previ < i) {
+        bins[previ:(i-1)]=k
+        if(test$isBaited[i]){
+          if (verbose){
+            message("previ=", previ, " i=",i, " k=", k, " test[[end]][i]-test[[st]][previ]=", test[[end]][i]-test[[st]][previ], " test$chr[i]=", test$chr[i], " prevchr=", prevchr, " isBaited=", test$isBaited[i])   
+          }
+          bins[i]=k+1
+          k=k+1
+          i=i+1
         }
-        bins[i]=k+1
-        k=k+1
+      } else if (test$isBaited[i]) {
+        bins[i]=k
         i=i+1
       }
     }
@@ -199,9 +204,7 @@ if (include_baits == TRUE){
 message("Binning rmap...")
 binned_rmap  <- binRmap(test = rmap_dt, bins = allBins, binsize = bin_size, agg_baits=include_baits)
 message("Editing baitmap...")
-save.image("testing.RData")
 new_baitmap <- editBaitmap(bm = baitmap_dt,brmp=binned_rmap,binsize=bin_size, agg_baits=include_baits)
-save.image("testing.RData")
 message("Done!")
 
 
