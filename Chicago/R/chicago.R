@@ -743,22 +743,17 @@ normaliseOtherEnds = function(cd, Ncol="NNb", normNcol="NNboe", plot=TRUE, outfi
   message("Computing total bait counts...")
   nbpb = .readNbaitsPBfile(s=cd@settings)
   
-  setkey(nbpb, otherEndID)
-  setkey(x, otherEndID)
+  # Look up nbpb directly on unique (otherEndID, distbin) pairs without joining 75+ bin columns onto x
+  oe_bins <- unique(x[, list(otherEndID, distbin, tlb)], by = c("otherEndID", "distbin"))
+  bin_cols <- grep("^bin[0-9]+$", names(nbpb), value = TRUE)
+  bin_cols <- bin_cols[order(as.integer(sub("^bin", "", bin_cols)))]
+  nbpb_mat <- as.matrix(nbpb[, bin_cols, with = FALSE])
+  oe_bins[, n_b := nbpb_mat[cbind(match(otherEndID, nbpb$otherEndID), as.integer(distbin))]]
   
-  nbpb = nbpb[x]
-  
-  # Compute the sums of observed baits per bin for pools of other ends - 
-  # NB: we need to some only once for each other end, but each other end is present
-  # more than once for each tlb
-  setkeyv(nbpb, c("otherEndID", "distbin"))
-  nbpb = unique(nbpb, by=key(nbpb))
-  
-  nbpbSum = nbpb[, sum(get(paste0("bin",as.integer(distbin)))), by=c("tlb","distbin")]
+  nbpbSum <- oe_bins[, list(ntot = sum(n_b)), by = c("tlb", "distbin")]
   setkeyv(nbpbSum, c("tlb", "distbin"))
   setkeyv(x, c("tlb", "distbin"))
   x = nbpbSum[x]
-  setnames(x, "V1", "ntot")
   
   message("Computing scaling factors...")
   
@@ -916,13 +911,20 @@ estimateDistFun <- function (cd, method="cubic", plot=TRUE, outfile=NULL) {
   ##Put everything together to get the final function
   d <- log(d)
   
-  out <- ifelse(d > obs.max,
-                tail.coef[1] + d*tail.coef[2], ##Common case evaluated first (large d)
-                ifelse(d < obs.min,
-                       head.coef[1] + d*head.coef[2],
-                       fit[1] + fit[2]*d + fit[3]*(d^2) + fit[4]*(d^3) ##2nd most common case evaluated second (small d)
-                )
-  )
+  out <- numeric(length(d))
+  hi <- d > obs.max
+  lo <- !hi & (d < obs.min)
+  mid <- !(hi | lo)
+  if (any(hi)) {
+    out[hi] <- tail.coef[1] + d[hi] * tail.coef[2]
+  }
+  if (any(lo)) {
+    out[lo] <- head.coef[1] + d[lo] * head.coef[2]
+  }
+  if (any(mid)) {
+    dm <- d[mid]
+    out[mid] <- fit[1] + fit[2]*dm + fit[3]*(dm^2) + fit[4]*(dm^3)
+  }
   
   exp(out)
 }
@@ -1001,16 +1003,16 @@ estimateBrownianNoise <- estimateBrownianComponent
   
   if(!is.na(subset))
   {
-    ##much faster than in situ data.frame calculation
-    setkey(cd@x, baitID)
-    if( nrow(cd@x[, .I[1], by=baitID])>subset){ 
+    n_unique_baits <- uniqueN(cd@x$baitID)
+    if (n_unique_baits > subset) {
+      setkey(cd@x, baitID)
       sel.sub <- sort(sample(unique(cd@x$baitID), subset))
       x <- cd@x[J(sel.sub)]
     }
-    else{
+    else {
       ##Use whole data set (a warning was triggered earlier)
       x <- cd@x
-      subset=NA
+      subset = NA
     }
   }
   else{
@@ -1018,7 +1020,6 @@ estimateBrownianNoise <- estimateBrownianComponent
   }
 
   ##consider proximal region only...
-  setkey(x, distSign)
   x = x[abs(distSign)<maxLBrownEst & is.na(distSign)==FALSE,] # will have NA for distal and trans interactions
   
   ##remove bait2bait...
@@ -1064,16 +1065,11 @@ estimateBrownianNoise <- estimateBrownianComponent
   
   setkey(proxOE, baitID, otherEndID)
   
-  if(siPresent)
-  {
-    x <- merge(x, proxOE, all.y=TRUE)[,c("baitID","otherEndID","s_i","s_j","N","distSign","dist"), with=FALSE]
-  } else {
-    x <- merge(x, proxOE, all.y=TRUE)[,c("baitID","s_j","N","distSign","dist"), with=FALSE]
-  }
+  keep_x_cols <- if (siPresent) c("baitID", "otherEndID", "s_i", "s_j", "N", "distSign") else c("baitID", "otherEndID", "s_j", "N", "distSign")
+  x <- merge(x[, keep_x_cols, with = FALSE], proxOE, all.y = TRUE)
   ##Merging like this means that we are missing N, s_i, s_j information for most of the rows. So:
   ##1C) Repopulate table with information...
   
-  # TODO: Recast following, avoid lookup tables, instead subset and assign by reference
   ## - 0s in Ncol
   x[is.na(N), N:=0]
   ## - s_js
@@ -1084,14 +1080,12 @@ estimateBrownianNoise <- estimateBrownianComponent
     x[, s_i:=siLookup[J(x$otherEndID)]$s_i ]
     if(any(is.na(x$s_i)))
     {
-      ##If we don't have any information on a particular other end's s_i then...
-      #       warning("Some other ends did not have s_i factors. Assuming s_i = 1 for these.")
-      x[,s_i := ifelse(is.na(s_i), 1, s_i)]
+      x[is.na(s_i), s_i := 1]
     }
   }
   ## - distances
   ##Sanity check - the distances should agree (modulo rounding)
-  if(any(removeNAs(abs(x$dist - abs(x$distSign))) > 1))
+  if(any(abs(x$dist - abs(x$distSign)) > 1, na.rm = TRUE))
   {
     warning("estimateBrownianComponent: Distances in precomputed ProxOE file did not match distances supplied.")
   }
@@ -1106,13 +1100,43 @@ estimateBrownianNoise <- estimateBrownianComponent
   ##3)Fit model
   ##---------
   message("Sampling the dispersion...")
-  model <- glm.nb(formula= x$N ~ offset(log(x$Bmean)) + 0) 
-  
-  ##Construct Output
-  ##----------------
-  
-  ##NB Parametrization: var = mu + (mu^2)/dispersion
-  model$theta
+  ## Offset-only NB model (0 predictors => fixed mu = exp(log(Bmean))):
+  ## solve MLE directly with zero-skipping Newton-Raphson (identical to glm.nb(...)$theta)
+  .theta_ml_offset(x$N, exp(log(x$Bmean)))
+}
+
+.theta_ml_offset <- function(y, mu, limit = 25L, eps = .Machine$double.eps^0.25) {
+  n <- length(y)
+  t0 <- n / sum((y / mu - 1)^2)
+  it <- 0L
+  del <- 1
+  nz <- y > 0
+  y_nz <- y[nz]
+  mu_nz <- mu[nz]
+  log_mu_nz <- log(mu_nz)
+  y_sum_nz <- sum(y_nz)
+  # Score and Fisher info for NB with fixed mu, skipping digamma/trigamma on y==0 where they cancel identically
+  while ((it <- it + 1L) <= limit && abs(del) > eps) {
+    t0 <- abs(t0)
+    th_p_mu <- t0 + mu
+    score <- sum(digamma(t0 + y_nz) - digamma(t0)) +
+      n * log(t0) - sum(log(th_p_mu)) + n - sum((t0 + y) / th_p_mu)
+    info <- sum(-trigamma(t0 + y_nz) + trigamma(t0)) -
+      n / t0 + sum(2 / th_p_mu) - sum((t0 + y) / (th_p_mu * th_p_mu))
+    if (!is.finite(score) || !is.finite(info) || info == 0) {
+      return(as.numeric(MASS::theta.ml(y = y, mu = mu, limit = limit, eps = eps)))
+    }
+    del <- score / info
+    t0 <- t0 + del
+    if (t0 < 0) {
+      t0 <- 0
+      break
+    }
+  }
+  if (t0 <= 0 || !is.finite(t0)) {
+    return(as.numeric(MASS::theta.ml(y = y, mu = mu, limit = limit, eps = eps)))
+  }
+  t0
 }
 
 
@@ -1327,45 +1351,15 @@ estimateTechnicalNoise = function(cd, plot=TRUE, outfile=NULL){
   setkey(cd@x, baitID)
   cd@x = cd@x[transBaitLen]
   
-  message("Defining interaction pools and gathering the observed numbers of trans-counts per pool...")
-  
-  # Getting the observed numbers of trans-counts 
-  setkeyv(cd@x, c("tlb", "tblb"))
-  Ntrans = cd@x[, { res=table(N[is.na(distSign)]) 
-                    list(as.numeric(names(res)), as.numeric(res)) 
-                  }, by=c("tlb", "tblb")]
-  setnames(Ntrans, "V1", "N")
-  setnames(Ntrans, "V2", "nobs")
-  
   message("Computing the total number of possible interactions per pool...")
   message("Preparing the data...", appendLF = FALSE)
   
-  # Now adding the zeros based on how many trans-interactions are possible in each (tlb, tblb) bin
+  # Look up chromosome per unique baitID / otherEndID directly instead of joining onto all rows of cd@x
   baitmap = .readBaitmap(cd@settings)
   rmap = .readRmap(cd@settings)
-    
-  setnames(rmap, "V1", "chr")
-  setnames(baitmap, "V1", "chr")
-  setnames(rmap, "V4", "otherEndID")
-  setnames(baitmap, "V4", "baitID")
   
-  message(".", appendLF=FALSE)
-  
-  baitmap = baitmap[,c("baitID", "chr"), with=FALSE]
-  rmap = rmap[,c("otherEndID", "chr"), with=FALSE]
-  
-  setkey(baitmap, baitID)
-  setkey(rmap, otherEndID)
-
-  message(".", appendLF=FALSE)
-  
-  setkey(cd@x, baitID)
-  cd@x = baitmap[cd@x]
-  setnames(cd@x, "chr", "baitChr")
-  setkey(cd@x, otherEndID)
-  cd@x = rmap[cd@x]
-  setnames(cd@x, "chr", "otherEndChr")
-  setkey(cd@x, tlb, tblb)
+  bait_chr_lookup <- setNames(as.character(baitmap$V1), as.character(baitmap$V4))
+  oe_chr_lookup <- setNames(as.character(rmap$V1), as.character(rmap$V4))
   
   message("\nProcessing fragment pools", appendLF=FALSE)
 
@@ -1375,12 +1369,16 @@ estimateTechnicalNoise = function(cd, plot=TRUE, outfile=NULL){
     baits = unique(baitID)
     oes = unique(otherEndID)
     
-    bChr = baitChr[!duplicated(baitID)]
-    oeChr = otherEndChr[!duplicated(otherEndID)]
+    bChr = unname(bait_chr_lookup[as.character(baits)])
+    oeChr = unname(oe_chr_lookup[as.character(oes)])
 
-    # computing the total number of pairs;
-    # for bait2bait interactions, it's possible that some oe's will also be among the baits, in which case each such interaction between pairs of such baits will be counted twice, so take care of this 
-    numPairs = sum(sapply(unique(bChr), function(this)length(bChr[bChr==this])*length(oeChr[oeChr!=this])))-length(baits[baits%in%oes]) 
+    # O(n_baits + n_oes) exact equivalent of sum_c |B_c| * |OE_{-c}| - |B ∩ OE|
+    bc <- table(bChr)
+    oc <- table(oeChr)
+    total_oe <- as.numeric(length(oeChr))
+    oc_matched <- as.numeric(oc[names(bc)])
+    oc_matched[is.na(oc_matched)] <- 0
+    numPairs = sum(as.numeric(bc) * (total_oe - oc_matched)) - sum(baits %in% oes)
     
     nTrans = sum(N[is.na(distSign)])
     Tmean = nTrans/numPairs
@@ -1408,8 +1406,6 @@ estimateTechnicalNoise = function(cd, plot=TRUE, outfile=NULL){
   set(cd@x, NULL, "transBaitLen", NULL)
   set(cd@x, NULL, "numPairs", NULL)
   set(cd@x, NULL, "nTrans", NULL)
-  set(cd@x, NULL, "baitChr", NULL)
-  set(cd@x, NULL, "otherEndChr", NULL)
   
   setkey(cd@x, baitID, otherEndID) # re-sort this way
   othernames = names(cd@x)[!names(cd@x) %in% c("baitID", "otherEndID", "tlb", "tblb", "Tmean")]
@@ -1469,7 +1465,6 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
   
   x <- cd@x
   set <- cd@settings
-  avgFragLen <- .getAvgFragLength(cd) ##average fragment length
   
   if(!method %in% c("unweighted","weightedRelative")) {stop("method=",method," not recognized.")}
   
@@ -1561,7 +1556,7 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
   gamma = set$weightGamma
   delta = set$weightDelta
   
-  ##2. Get genomic/fragment map information
+  ##2. Get genomic/fragment map information (single read of rmap and baitmap)
   rmap = .readRmap(set)
   setnames(rmap, "V1", "chr")
   setnames(rmap, "V3", "end")
@@ -1576,13 +1571,27 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
     chr <- chr[chr != "MT"] ##no mitochondria
   }
   
-  avgFragLen <- .getAvgFragLength(cd)
+  chrMax_noMT <- chrMax[chr != "MT"]
+  avgFragLen <- sum(as.numeric(chrMax_noMT$V1)) / nrow(rmap)
   
-  ##count # of hypotheses
-  Nhyp <- .getNoOfHypotheses(cd, includeTrans)
+  ##count # of hypotheses (reusing already-loaded rmap and baitmap)
+  if(includeTrans)
+  {
+    Nhyp <- sum(nBaits)*(2*nrow(rmap) - sum(nBaits) - 1)/2L
+  } else {
+    temp <- copy(chrMax_noMT)
+    temp$nBaits <- nBaits[as.character(temp$chr)]
+    temp$nFrag <- as.integer(temp$V1/avgFragLen)
+    temp$Nhyp <- with(temp, nBaits*(2*nFrag - nBaits - 1))
+    Nhyp <- sum(temp$Nhyp)
+  }
   
   ##3. Calculate eta.bar
-  ##Loop, summing contributions of eta
+  ## Precompute prefix sums for d.other = seq(avgFragLen, max(avgFragLen, d.near), by=avgFragLen)
+  ## and exploit symmetry d.near(i) == d.near(n.c - i) to halve d.other2 evaluations.
+  max_dc <- max(as.numeric(chrMax$V1[chrMax$chr %in% chr]), avgFragLen)
+  max_steps <- max(1L, as.integer(floor(max_dc / avgFragLen)) + 2L)
+  prefix_eta <- cumsum(expit(alpha + beta * log(seq_len(max_steps) * avgFragLen)))
   
   eta.sigma <- 0 
   for(c in chr)
@@ -1590,17 +1599,29 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
     ##length of chromosome
     d.c <- as.numeric(chrMax$V1[chrMax$chr == c])
     ##no of baits on chromosome
-    n.c <- nBaits[c]
+    n.c <- as.integer(nBaits[c])
+    if (n.c <= 0L) next
     
-    for(i in 1:n.c) ##TODO nested for loop can be replaced with lapply & function
-    {
-      d = d.c*i/n.c
-      d.near = min(d, d.c-d) ##dist to nearest chromosome end
-      d.other <- seq(from=avgFragLen, to=max(avgFragLen,d.near), by = avgFragLen) ##locations of fragments
-      d.other2 <- seq(from=d.near, to=d.c-d.near, by = avgFragLen)
-      eta.sigma <- eta.sigma + 2*sum(expit(alpha + beta*log(d.other))) + sum(expit(alpha + beta*log(d.other2)))
-      #eta[i] <- 2*sum(expit(alpha + beta*log(d.other))) + sum(expit(alpha + beta*log(d.other2)))
+    # i = 1 .. floor((n.c - 1) / 2): symmetric with n.c - i (factor of 2)
+    half <- (n.c - 1L) %/% 2L
+    if (half >= 1L) {
+      for (i in seq_len(half)) {
+        d.near <- d.c * i / n.c
+        m_other <- max(1L, as.integer(floor((max(avgFragLen, d.near) - avgFragLen) / avgFragLen + 1e-10)) + 1L)
+        d.other2 <- seq(from = d.near, to = d.c - d.near, by = avgFragLen)
+        eta.sigma <- eta.sigma + 2 * (2 * prefix_eta[m_other] + sum(expit(alpha + beta * log(d.other2))))
+      }
     }
+    # Middle bait when n.c is even: d.near = d.c / 2
+    if (n.c %% 2L == 0L) {
+      d.near <- d.c * 0.5
+      m_other <- max(1L, as.integer(floor((max(avgFragLen, d.near) - avgFragLen) / avgFragLen + 1e-10)) + 1L)
+      eta.sigma <- eta.sigma + 2 * prefix_eta[m_other] + expit(alpha + beta * log(d.near))
+    }
+    # Last bait i = n.c: d.near = 0 -> d.other = avgFragLen, d.other2 = seq(0, d.c, by = avgFragLen)
+    m_full <- as.integer(floor(d.c / avgFragLen + 1e-10))
+    sum_other2_end <- expit(alpha + beta * log(0)) + if (m_full >= 1L) prefix_eta[m_full] else 0
+    eta.sigma <- eta.sigma + 2 * prefix_eta[1L] + sum_other2_end
   }
   
   eta.bar <- eta.sigma/Nhyp
@@ -1616,7 +1637,9 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
   delta = set$weightDelta
   
   ##4. Calculate weights
-  eta <- expit(alpha + beta*log(naToInf(dist)))
+  d_clean <- as.numeric(dist)
+  d_clean[is.na(d_clean)] <- Inf
+  eta <- expit(alpha + beta*log(d_clean))
   log.w <- log((expit(delta) - expit(gamma))*eta + expit(gamma)) -
     log((expit(delta) - expit(gamma))*eta.bar + expit(gamma))
   
@@ -1661,19 +1684,7 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
   	}
   
   	# x is the data table used to compute the scaling factors
-	  x = x[is.na(distbin)==FALSE]    
-  
-  	setkeyv(x, idcol)
-  	setkeyv(npb, idcol)
-  	# compute the total number of valid other ends for each viewpoint and each bin
-  	x = npb[x]
-  
-    # MEMORY-HUNGRY CODE
-    # watch this thread for possible better solutions: http://stackoverflow.com/questions/29022185/how-to-make-this-r-data-table-code-more-memory-efficient?noredirect=1
-    setkeyv(x, c(idcol, "distbin"))
-    x[, binCol:=do.call(paste0, list("bin", as.integer(distbin))), by=distbin][, ntot:=get(binCol[1])[1],by=c(idcol, "distbin")]
-    set(x, NULL, "binCol", NULL)
-    
+	  x = x[is.na(distbin)==FALSE]
   }
   else{
 	# for other ends, bait2bait adjustment and adding ntot is performed before calling this function 
@@ -1683,17 +1694,25 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
 
   message("Computing binwise means...")
   
-  rmCol = names(x)[!names(x) %in% c(idcol, Ncol, "distbin", "ntot")]
-  for (col in rmCol){
-    set(x, NULL, col, NULL)    
+  if (viewpoint == "bait") {
+    # Aggregate counts per (idcol, distbin) BEFORE looking up npb to avoid joining 75+ bin columns onto all rows of x
+    sbbm <- x[, list(sumN = sum(get(Ncol))), by = c(idcol, "distbin")]
+    bin_cols <- grep("^bin[0-9]+$", names(npb), value = TRUE)
+    bin_cols <- bin_cols[order(as.integer(sub("^bin", "", bin_cols)))]
+    npb_mat <- as.matrix(npb[, bin_cols, with = FALSE])
+    ntot_vec <- npb_mat[cbind(match(sbbm[[idcol]], npb[[idcol]]), as.integer(sbbm$distbin))]
+    sbbm[, ntot := ntot_vec]
+    sbbm[, bbm := sumN / ntot]
+  } else {
+    rmCol = names(x)[!names(x) %in% c(idcol, Ncol, "distbin", "ntot")]
+    for (col in rmCol){
+      set(x, NULL, col, NULL)    
+    }
+    setkeyv(x, c(idcol, "distbin"))
+    sbbm = x[, list(sumN = sum(get(Ncol)), ntot = ntot[1]), by=c(idcol, "distbin")]
+    sbbm[, bbm := sumN / ntot]
   }
-    
-  # sbbm is the input matrix for normalisation that contains the mean number of reads per bin for each bait
-  setkeyv(x, c(idcol, "distbin"))
-  sbbm = x[, sum(get(Ncol))/ntot[1] , by=c(idcol, "distbin")]
-  setkeyv(sbbm, "distbin")  
-  setnames(sbbm, "V1", "bbm")
-  setkey(sbbm, "distbin")
+  setkeyv(sbbm, "distbin")
   
   # Compute the "virtual reference" profile to normalise against 
   if(viewpoint=="bait" | is.null(refExcludeSuffix)){ 
@@ -1734,14 +1753,9 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
       if (!is.null(outfile)){ dev.off() }
     }
     
-    setkeyv(x, "distbin")
-    x = shr[, list(shapefit[1], ratefit[1]),by="distbin"][x]
-    setnames(x, "V1", "shapefit")
-    setnames(x, "V2", "ratefit")
-    
-    sbbm2 = x[, (sum(get(Ncol))+shapefit[1])/(ntot[1]+ratefit[1]), by=c(idcol, "distbin")]
-    setkeyv(sbbm2, "distbin")  
-    setnames(sbbm2, "V1", "bbm")
+    setkeyv(sbbm, "distbin")
+    sbbm2 = shr[, list(shapefit = shapefit[1], ratefit = ratefit[1]), by = "distbin"][sbbm]
+    sbbm2[, bbm := (sumN + shapefit) / (ntot + ratefit)]
     setkey(sbbm2, "distbin")
     
     sbbm2[, geomean:=geo_mean(bbm), by="distbin"]
@@ -2232,11 +2246,12 @@ exportResults <- function(cd, outfileprefix, scoreCol="score", cutoff=5, b2bcuto
       sel <- order(out$bait_chr, out$bait_start)
       out <- out[sel,]
       
-      res = apply(out, 1, function(x){
-        lines = paste0(x["bait_chr"], "\t", x["bait_start"], "\t", x["bait_end"], "\t", x["otherEnd_chr"],":", x["otherEnd_start"], "-", x["otherEnd_end"], ",", x["score"],"\t", x["i"], "\t", ".") 
-        lines
-      })
-      res = gsub(" ", "", res)
+      res = paste0(
+        out$bait_chr, "\t", out$bait_start, "\t", out$bait_end, "\t",
+        out$otherEnd_chr, ":", out$otherEnd_start, "-", out$otherEnd_end, ",",
+        out$score, "\t", out$i, "\t", "."
+      )
+      res = gsub(" ", "", res, fixed = TRUE)
       writeLines(res, con=paste0(outfileprefix,"_washU_track.txt"))
 
       Rsamtools::bgzip(paste0(outfileprefix,"_washU_track.txt"),

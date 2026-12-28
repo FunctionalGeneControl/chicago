@@ -174,7 +174,7 @@ if(!is.na(inputs))
 
       x <- x@x
       requiredCols <- c("baitID","otherEndID","distSign","log.p")
-      x <- x[,requiredCols, with=FALSE]
+      x <- x[log.p < 0, requiredCols, with=FALSE]
       
       #put x in merge-conducive form
       setnames(x, "log.p", "new.log.p")
@@ -185,21 +185,13 @@ if(!is.na(inputs))
       message("Updating maxPvals...")
       if(exists("maxPvals"))
       {
-        ##clever merging - 
-        
-        ##do merge, retaining only the highest p-val
-        maxPvals <- merge(x, maxPvals, all=TRUE)
-        
-        maxPvals$log.p[is.na(maxPvals$log.p)] <- 0 ##since NA means p-val=1
-        maxPvals$new.log.p[is.na(maxPvals$new.log.p)] <- 0 ##since NA means p-val=1
-        
-        maxPvals$log.p <- pmax(maxPvals$log.p, maxPvals$new.log.p)
-        maxPvals$new.log.p <- NULL
-        
-        ##we CANNOT discard 0s
-        
+        ## Inner join: any interaction absent (or log.p == 0) in any replicate has
+        ## max(log.p) == 0 and is discarded at the end, so keeping only the intersection
+        ## of log.p < 0 rows is mathematically identical with far lower RAM.
+        maxPvals <- merge(x, maxPvals, all=FALSE)
+        maxPvals[, log.p := pmax(log.p, new.log.p)]
+        maxPvals[, new.log.p := NULL]
         gc()
-        
       } else {
         maxPvals <- data.table(x)
         setnames(maxPvals, "new.log.p", "log.p")
