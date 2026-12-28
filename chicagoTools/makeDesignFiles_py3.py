@@ -183,14 +183,18 @@ del bid0
 
 print("Sorting rmap...")
 
-oldchr = chr
-oldst = st
-chr = [x for (x,y) in sorted(zip(oldchr, oldst))]
-st = [y for (x,y) in sorted(zip(oldchr, oldst))]
-end = [z for (x,y,z) in sorted(zip(oldchr, oldst, end))]
-id = [z for (x,y,z) in sorted(zip(oldchr, oldst, id))]
-del oldchr
-del oldst
+n_frags = len(st)
+order = sorted(range(n_frags), key=lambda idx: (chr[idx], st[idx]))
+chr = [chr[idx] for idx in order]
+st = [st[idx] for idx in order]
+end = [end[idx] for idx in order]
+id = [id[idx] for idx in order]
+del order
+
+mid = [(st[k] + end[k]) // 2 for k in range(n_frags)]
+flen = [end[k] - st[k] for k in range(n_frags)]
+is_bait = [fid in bid for fid in id]
+n_bins = int(round(float(maxLBrownEst) // binsize))
 
 ### make NPerBinFile
 
@@ -208,60 +212,52 @@ print("\nCreating .npb and .poe files...")
 
 print("Looping through baits...")
 
-for i in range(len(st)):
-  if not id[i] in bid:
+for i in range(n_frags):
+  if not is_bait[i]:
     continue
 
-  n = [0]*int(round(float(maxLBrownEst)//binsize))
-  for j in range(i-1,0,-1):
-   if chr[j] != chr[i]:
-     break
-   if removeB2B:
-     if id[j] in bid:
-       continue
-   if removeAdjacent:
-     if j==i-1:
-       continue
-   if (end[j]-st[j])<minFragLen:
-     continue
-   if (end[j]-st[j])>maxFragLen:
-     continue
-   d = (st[i]+end[i])//2-(st[j]+end[j])//2
-   if d>=maxLBrownEst:
-     break
+  n = [0] * n_bins
+  chr_i = chr[i]
+  mid_i = mid[i]
+  id_i = id[i]
+  poe_lines = []
 
-   n[d//binsize] += 1
-   poe.write("%d\t%d\t%d\n" % (id[i], id[j], d))
+  j_start = i - 2 if removeAdjacent else i - 1
+  for j in range(j_start, 0, -1):
+    if chr[j] != chr_i:
+      break
+    if removeB2B and is_bait[j]:
+      continue
+    fl = flen[j]
+    if fl < minFragLen or fl > maxFragLen:
+      continue
+    d = mid_i - mid[j]
+    if d >= maxLBrownEst:
+      break
+    n[d // binsize] += 1
+    poe_lines.append("%d\t%d\t%d\n" % (id_i, id[j], d))
 
-  for j in range(i+1,len(st),1):
-   if chr[j] != chr[i]:
-     break
-   if removeB2B:
-     if id[j] in bid:
-       continue
-   if removeAdjacent:
-     if j==i+1:
-       continue
-   if (end[j]-st[j])<minFragLen:
-     continue
-   if (end[j]-st[j])>maxFragLen:
-     continue
+  j_start = i + 2 if removeAdjacent else i + 1
+  for j in range(j_start, n_frags):
+    if chr[j] != chr_i:
+      break
+    if removeB2B and is_bait[j]:
+      continue
+    fl = flen[j]
+    if fl < minFragLen or fl > maxFragLen:
+      continue
+    d = mid[j] - mid_i
+    if d >= maxLBrownEst:
+      break
+    n[d // binsize] += 1
+    poe_lines.append("%d\t%d\t%d\n" % (id_i, id[j], d))
 
-   d = (st[j]+end[j])//2-(st[i]+end[i])//2
-   if d>=maxLBrownEst:
-     break
-   n[d//binsize] += 1
-   poe.write("%d\t%d\t%d\n" % (id[i], id[j], d))
+  if poe_lines:
+    poe.writelines(poe_lines)
+  npb.write("%d\t%s\n" % (id_i, "\t".join(map(str, n))))
 
-  npb.write("%d\t" % id[i])
-  for k in range(len(n)):
-    npb.write("%d" % n[k])
-    if k!=len(n)-1:
-      npb.write("\t")
-  npb.write("\n")
-
-  if int(random.uniform(0,100))==1:
-   print("%d " % i, end=" ")
+  if i % 100 == 0:
+    print("%d " % i, end=" ")
 
 npb.close()
 poe.close()
@@ -276,47 +272,58 @@ outfile = outfilePrefix+".nbpb"
 of = open(outfile, "wt")
 of.write("#\tmaxLBrownEst=%d\tbinsize=%d\trmapfile=%s\tbaitmapfile=%s\n" % (maxLBrownEst, binsize, rmapfile, baitmapfile))
 
-for i in range(len(st)):
+# Group fragments by chromosome and sweep a two-pointer window over baits only: O(N_frags * W_baits)
+chr_start = 0
+min_idx_sep = 2 if removeAdjacent else 1
+while chr_start < n_frags:
+  chr_name = chr[chr_start]
+  chr_end = chr_start + 1
+  while chr_end < n_frags and chr[chr_end] == chr_name:
+    chr_end += 1
 
-  n = [0]*int(round(float(maxLBrownEst)//binsize))
+  bait_idxs = [k for k in range(chr_start, chr_end) if is_bait[k]]
+  bait_mids = [mid[k] for k in bait_idxs]
+  n_baits_chr = len(bait_idxs)
 
-  if removeAdjacent:
-    iSt=i-2
-  else:
-    iSt=i-1
+  left = 0
+  right = 0
+  out_buf = []
+  for i in range(chr_start, chr_end):
+    mid_i = mid[i]
+    lo_mid = mid_i - maxLBrownEst
+    hi_mid = mid_i + maxLBrownEst
+    while left < n_baits_chr and bait_mids[left] <= lo_mid:
+      left += 1
+    while right < n_baits_chr and bait_mids[right] < hi_mid:
+      right += 1
 
-  for j in range(iSt,0,-1):
-   if chr[j] != chr[i]:
-    break
-   d = (st[i]+end[i])//2-(st[j]+end[j])//2
-   if d>=maxLBrownEst:
-    break
-   if id[j] in bid:
-    n[d//binsize] += 1
+    n = [0] * n_bins
+    for b in range(left, right):
+      bj = bait_idxs[b]
+      if bj < i:
+        if bj == 0 or (i - bj) < min_idx_sep:
+          continue
+        d = mid_i - bait_mids[b]
+      elif bj > i:
+        if (bj - i) < min_idx_sep:
+          continue
+        d = bait_mids[b] - mid_i
+      else:
+        continue
+      if d < maxLBrownEst:
+        n[d // binsize] += 1
 
-  if removeAdjacent:
-    iSt=i+2
-  else:
-    iSt=i+1
+    out_buf.append("%d\t%s\n" % (id[i], "\t".join(map(str, n))))
+    if len(out_buf) >= 4096:
+      of.writelines(out_buf)
+      out_buf.clear()
 
-  for j in range(iSt,len(st),1):
-   if chr[j] != chr[i]:
-    break
-   d = (st[j]+end[j])//2-(st[i]+end[i])//2
-   if d>=maxLBrownEst:
-    break
-   if id[j] in bid:
-    n[d//binsize] += 1
+    if i % 1000 == 0:
+      print("%d " % i, end=' ')
 
-  of.write("%d\t" % id[i])
-  for k in range(len(n)):
-    of.write("%d" % n[k])
-    if k!=len(n)-1:
-      of.write("\t")
-  of.write("\n")
-
-  if int(random.uniform(0,1000))==1:
-   print("%d " % i, end=' ')
+  if out_buf:
+    of.writelines(out_buf)
+  chr_start = chr_end
 
 of.close()
 
