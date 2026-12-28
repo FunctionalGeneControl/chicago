@@ -242,7 +242,7 @@ if (!featuresOnly){
   
   if (isDF){
     message("\n\nSaving the image of Chicago output as a data frame...\n")
-    y = cd@x
+    y = copy(cd@x)
     setDF(y)
     if (isRda){ 
       save(y, file=paste0(outPrefix, "_df.RDa"))
@@ -298,7 +298,7 @@ if(!featuresOnly){
   }
 }
   
-if (!moveToFolder("\\.txt", "data")){
+if (!moveToFolder("\\.txt$", "data")){
   stop("Couldn't move txt files to data folder\n")
 }
 
@@ -366,7 +366,7 @@ if (computeEnrichment){
   # enOutputFile
   
   
-  noBins = max(5, ceiling(ifelse(is.null(enMaxDist), max(abs(cd@x$distSign), na.rm = T), enMaxDist) - enMinDist)/1e4)
+  noBins = max(5, ceiling((ifelse(is.null(enMaxDist), max(abs(cd@x$distSign), na.rm = T), enMaxDist) - enMinDist)/1e4))
   
   plot_name = paste0(outPrefix, "_feature_overlaps.pdf")
   i=0

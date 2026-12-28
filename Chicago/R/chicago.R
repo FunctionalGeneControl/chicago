@@ -356,7 +356,7 @@ readSample = function(file, cd){
     stop("Some entries of the input file have baitIDs not in the baitmapfile. Check that the specified design files are correct.\n")
   }
   rmap = .readRmap(s)
-  if (!all(x$otherEndIDcol %in% rmap[[4]])){
+  if (!all(x$otherEndID %in% rmap[[4]])){
     stop("Some entries of the input file have otherEndIDs not in the rmapfile. Check that the specified design files are correct.\n")
   }
   
@@ -463,7 +463,7 @@ mergeSamples = function(cdl, normalise = TRUE, NcolOut="N", NcolNormPrefix="NNor
   
   # Rename read count columns in each sample so they are uniquely identifiable 
     
-  x = as.dataTableList(cdl)
+  x = lapply(as.dataTableList(cdl), copy)
   
   for (i in 1:length(x)){
     
@@ -520,11 +520,11 @@ mergeSamples = function(cdl, normalise = TRUE, NcolOut="N", NcolNormPrefix="NNor
   
   message("Computing merged scores...\n")
   
+  Nnames = names(xmerge)[names(xmerge) %in% paste0("N.", seq_along(x))]
+  s_ks = NULL
+
   if (normalise){
 
-    #   whichN = which(names(xmerge) %in% paste0("N.", 1:length(x))
-    Nnames = names(xmerge) [ names(xmerge) %in% paste0("N.", 1:length(x))]
-    
     s_ks = .getSampleScalingFactors(xmerge, s) 
             
     if(mergeMethod=="weightedMean"){
@@ -737,7 +737,7 @@ normaliseOtherEnds = function(cd, Ncol="NNb", normNcol="NNboe", plot=TRUE, outfi
   # fragment length, mappability, GC content and isB2B; 
   # In this case, the call to .addTLB() will be substituted with something like .addLMGB() [to be written] 
 
-  cd@x = .addTLB(cd)
+  cd@x = .addTLB(cd, adjBait2bait = cd@settings$adjBait2bait)
   x = cd@x[abs(distSign)<=cd@settings$maxLBrownEst & is.na(distSign)==FALSE]
   
   message("Computing total bait counts...")
@@ -767,7 +767,7 @@ normaliseOtherEnds = function(cd, Ncol="NNb", normNcol="NNboe", plot=TRUE, outfi
   
   setkey(x, tlb)
   x = unique(x, by=key(x)) # we don't need any other info than s_i for each tlb and it's one per tlb
-  set(x, NULL, "NNb", NULL)
+  if (Ncol %in% names(x)) set(x, NULL, Ncol, NULL)
   set(x, NULL, "distbin", NULL)
   set(x, NULL, "ntot", NULL)
   
@@ -824,7 +824,7 @@ estimateDistFun <- function (cd, method="cubic", plot=TRUE, outfile=NULL) {
   f.d <- unique(cd@x, by=key(cd@x))[is.na(refBinMean)==FALSE][, c("distbin", "refBinMean"), with=FALSE]
 
   setDF(f.d) # f.d is tiny, so no need to bother with it being a data.table
-  f.d$midpoint <- seq(from=round(cd@settings$binsize/2), by=cd@settings$binsize, length.out=nrow(f.d))
+  f.d$midpoint <- round(cd@settings$binsize / 2) + (as.integer(f.d$distbin) - 1L) * cd@settings$binsize
   
   obs.min <- log(min(f.d$midpoint))
   obs.max <- log(max(f.d$midpoint))
@@ -949,6 +949,7 @@ estimateBrownianComponent <- function(cd) {
   {
     warning("brownianNoise.samples setting missing - cd was made using an old version of Chicago. Setting brownianNoise.samples to 5, which you can change using modifySettings()")
     cd@settings$brownianNoise.samples <- 5
+    samples <- 5
   }
   
   siPresent <- "s_i" %in% colnames(cd@x)
@@ -1025,7 +1026,7 @@ estimateBrownianNoise <- estimateBrownianComponent
   if (adjBait2bait){
     if (!"isBait2bait" %in% names(x)){
       x[, isBait2bait := FALSE]
-      x[wb2b(otherEndID), isBait2bait:= TRUE] 
+      x[wb2b(otherEndID, s), isBait2bait:= TRUE] 
     }
     x = x[isBait2bait==FALSE]
   }
@@ -1169,7 +1170,7 @@ estimateBrownianNoise <- estimateBrownianComponent
   if (adjBait2bait){
     if (!"isBait2bait" %in% names(x)){
       x[, isBait2bait := FALSE]
-      x[wb2b(otherEndID), isBait2bait:= TRUE] 
+      x[wb2b(otherEndID, s), isBait2bait:= TRUE] 
     }
     setkey(x, otherEndID, distSign)
     # we are interested in the minimum distance for interactions that involve each other end
@@ -1258,7 +1259,7 @@ estimateBrownianNoise <- estimateBrownianComponent
   }      
   
   set(transLen, NULL, "transLength", NULL)
-  set(transLen, NULL, "isBait2bait", NULL)
+  if ("isBait2bait" %in% names(transLen)) set(transLen, NULL, "isBait2bait", NULL)
   set(transLen, NULL, "distSign", NULL)
   
   setkey(x, otherEndID)
@@ -1274,7 +1275,7 @@ estimateBrownianNoise <- estimateBrownianComponent
   # removing the interactions with too "sticky" other ends and those mapping to very sparse bins
   
   if(transNA){
-    x[distSign==max(x$distSign), distSign := NA]
+    x[distSign==transD, distSign := NA]
   }
   
   x
@@ -1311,7 +1312,7 @@ estimateTechnicalNoise = function(cd, plot=TRUE, outfile=NULL){
 
   if (!"tlb" %in% names(cd@x)){
     message("Binning other ends based on trans-counts...")
-    cd@x = .addTLB(cd)
+    cd@x = .addTLB(cd, adjBait2bait = adjBait2bait)
   }
   
   setkey(cd@x, baitID)
@@ -1378,9 +1379,8 @@ estimateTechnicalNoise = function(cd, plot=TRUE, outfile=NULL){
     bChr = baitChr[!duplicated(baitID)]
     oeChr = otherEndChr[!duplicated(otherEndID)]
 
-    # computing the total number of pairs;
-    # for bait2bait interactions, it's possible that some oe's will also be among the baits, in which case each such interaction between pairs of such baits will be counted twice, so take care of this 
-    numPairs = sum(sapply(unique(bChr), function(this)length(bChr[bChr==this])*length(oeChr[oeChr!=this])))-length(baits[baits%in%oes]) 
+    # computing the total number of pairs (use numeric to prevent 32-bit integer overflow on 4-bp cutters)
+    numPairs = sum(sapply(unique(bChr), function(this) as.numeric(length(bChr[bChr==this])) * as.numeric(length(oeChr[oeChr!=this])))) - length(baits[baits%in%oes])
     
     nTrans = sum(N[is.na(distSign)])
     Tmean = nTrans/numPairs
@@ -1446,7 +1446,7 @@ getPvals <- function(cd){
   {
     message("Approximating ", length(sel), " very small p-values.")
     
-    gamma <- x[sel,alpha*(1+Tmean/Bmean)^2] ##gamma is the "effective" dispersion
+    gamma <- x[sel, ifelse(Bmean > 0, alpha*(1+Tmean/Bmean)^2, 1e10)] ##gamma is the "effective" dispersion
     
     ##in the case where Bmean << Tmean, gamma becomes Inf, so cap gamma above
     ##(should make very little difference since we are basically Poisson in this case)
@@ -1475,7 +1475,8 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
   
   if(!includeTrans)
   {
-    x <- x[is.na(distSign)] ##Cannot delete row by reference yet?
+    cd@x <- cd@x[!is.na(distSign)]
+    x <- cd@x
   }
   
   if(method == "weightedRelative")
@@ -1540,12 +1541,13 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
   ##count # of hypotheses
   if(includeTrans)
   {
-    Nhyp <- sum(nBaits)*(2*nrow(rmap) - sum(nBaits) - 1)/2L ##number of hypotheses being tested
+    Nhyp <- as.numeric(sum(nBaits)) * (2 * as.numeric(nrow(rmap)) - as.numeric(sum(nBaits)) - 1) / 2
   } else {
     temp <- chrMax[chrMax$chr != "MT",]
-    temp$nBaits <- nBaits[as.character(temp$chr)]
-    temp$nFrag <- as.integer(temp$V1/avgFragLen)
-    temp$Nhyp <- with(temp, nBaits*(2*nFrag - nBaits - 1))
+    temp$nBaits <- as.numeric(nBaits[as.character(temp$chr)])
+    temp$nBaits[is.na(temp$nBaits)] <- 0
+    temp$nFrag <- as.numeric(as.integer(temp$V1/avgFragLen))
+    temp$Nhyp <- with(temp, nBaits * (2 * nFrag - nBaits - 1) / 2)
     Nhyp <- sum(temp$Nhyp) ##see p257 of JMC lab book
   }
   Nhyp
@@ -1655,7 +1657,7 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
   	if (adjBait2bait){
       if (!"isBait2bait" %in% names(x)){
         x[, isBait2bait := FALSE]
-        x[wb2b(otherEndID), isBait2bait:= TRUE] 
+        x[wb2b(otherEndID, s), isBait2bait:= TRUE] 
       }
     	x = x[isBait2bait==FALSE]
   	}
@@ -1701,7 +1703,7 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
   } else{
     # for other end normalisation, not including pools containing b2b interactions into the virtual reference
     # computation, as they are a minority and we expect them to have much higher geo_means
-    sbbm[, geomean:=geo_mean(bbm[-grep(paste0(".",refExcludeSuffix,"$"), get(idcol))]), by="distbin"]    
+    sbbm[, geomean:=geo_mean(bbm[!grepl(paste0(".",refExcludeSuffix,"$"), get(idcol))]), by="distbin"]
   }
   
   # DEseq-style normalisation
@@ -1774,10 +1776,10 @@ getScores <- function(cd, method="weightedRelative", includeTrans=TRUE, plot=TRU
   	xAll = x
   }
     
-  # Assign s_v to each observation in viewpoint, but bait/OE refmeans only to the proximal ones 
+  # Assign s_v to each observation in viewpoint, removing viewpoints that couldn't be robustly normalised
   setkeyv(s_v, idcol)
   setkeyv(xAll, idcol) 
-  xAll = s_v[xAll]# here we'll remove baits that couldn't be robustly normalised
+  xAll = s_v[xAll, nomatch = 0L]
   
   # Now, for viewpoint=="bait" bind geomeans to those bins for which they were computed
   # in getInteractionScores, they will be interpolated for exact distances, 
@@ -2141,9 +2143,9 @@ exportResults <- function(cd, outfileprefix, scoreCol="score", cutoff=5, b2bcuto
   out = merge(x, bm2, by.x="otherEndID", by.y="baitID", all.x=TRUE, all.y=FALSE, sort=FALSE)
   out[is.na(out$promID.y), "promID.y"] = "."
   
-  out = out[,c("baitChr", "baitStart", "baitEnd", "promID.x", "rChr", "rStart", "rEnd", "otherEndID", scoreCol, "N", "promID.y")]
+  out = out[,c("baitChr", "baitStart", "baitEnd", "promID.x", "rChr", "rStart", "rEnd", "otherEndID", scoreCol, "N", "promID.y", "baitID")]
   
-  names(out) = c("bait_chr", "bait_start", "bait_end", "bait_name", "otherEnd_chr", "otherEnd_start", "otherEnd_end", "otherEnd_ID", "score", "N_reads", "otherEnd_name")
+  names(out) = c("bait_chr", "bait_start", "bait_end", "bait_name", "otherEnd_chr", "otherEnd_start", "otherEnd_end", "otherEnd_ID", "score", "N_reads", "otherEnd_name", "bait_ID")
   
   out$N_reads [ is.na(out$N_reads) ] = 0
   out$score = round(out$score,2)
@@ -2158,7 +2160,7 @@ exportResults <- function(cd, outfileprefix, scoreCol="score", cutoff=5, b2bcuto
   if(removeMT)
   {
     ##Remove mitochondrial DNA
-    selMT <- tolower(out$bait_chr) == c("chrmt")
+    selMT <- tolower(out$bait_chr) %in% c("chrmt", "mt", "chrm") | tolower(out$otherEnd_chr) %in% c("chrmt", "mt", "chrm")
     if(any(selMT))
     {
       out <- out[!selMT,]
@@ -2192,51 +2194,50 @@ exportResults <- function(cd, outfileprefix, scoreCol="score", cutoff=5, b2bcuto
                   "otherEnd_chr", "otherEnd_start", "otherEnd_end", "otherEnd_name",
                   "score")]
     
-    if(!(tolower(substr(out0$bait_chr[1], 1, 3)) == "chr"))
+    if(nrow(out) > 0 && !(tolower(substr(out0$bait_chr[1], 1, 3)) == "chr"))
     {
       out$bait_chr <- paste0("chr", out$bait_chr)
       out$otherEnd_chr <- paste0("chr", out$otherEnd_chr)
     }
     
-    ##Bait to bait interactions can be asymmetric in terms of score. Here, we find asymmetric interactions and delete the minimum score
-    setDT(x)
-    setkey(x, baitID, otherEndID)
-    x$ReversedInteractionScore <- x[J(x$otherEndID, x$baitID), get(scoreCol)]
-    sel <- x[,get(scoreCol)] > x$ReversedInteractionScore
-    sel <- ifelse(is.na(sel), TRUE, sel) ##"FALSE" entries in sel should correspond to minima
-    setDF(x)
-    x$ReversedInteractionScore <- NULL
-
-    if(removeMT)
-    {
-      sel <- sel[!selMT] ##re-remove mitochondrial interactions (still present in x)
+    ##Bait to bait interactions can be asymmetric in terms of score.
+    ##Compute deduplication directly aligned to out0's row order (and keep bait_ID < otherEnd_ID on ties).
+    if (nrow(out) > 0) {
+      key_fwd <- paste(out0$bait_ID, out0$otherEnd_ID, sep = "_")
+      key_rev <- paste(out0$otherEnd_ID, out0$bait_ID, sep = "_")
+      rev_idx <- match(key_rev, key_fwd)
+      rev_score <- out0$score[rev_idx]
+      sel <- is.na(rev_score) | (out0$score > rev_score) | (out0$score == rev_score & out0$bait_ID < out0$otherEnd_ID)
+      out <- out[sel, , drop = FALSE]
     }
-    out <- out[sel,]
     
     if("washU_text" %in% format)
     {
       message("Writing out text file for WashU browser upload...")
-      res = paste0(out$bait_chr, ",", out$bait_start, ",", out$bait_end, "\t", out$otherEnd_chr,",", out$otherEnd_start, ",", out$otherEnd_end, "\t", out$score) 
+      res = if (nrow(out) > 0) paste0(out$bait_chr, ",", out$bait_start, ",", out$bait_end, "\t", out$otherEnd_chr,",", out$otherEnd_start, ",", out$otherEnd_end, "\t", out$score) else character(0)
       writeLines(res, con=paste0(outfileprefix,"_washU_text.txt"))
     }
     
     if("washU_track" %in% format)
     {
       message("Writing out track for WashU browser...")
-    
-      ##this format requires a duplicate of each row, with bait/otherEnd reversed
-      out$i = seq(1,nrow(out)*2,2)
-      appendOut <- out[,c("otherEnd_chr", "otherEnd_start", "otherEnd_end", "bait_chr", "bait_start", "bait_end", "otherEnd_name", "score", "i")]
-      names(appendOut) <- names(out)
-      out <- rbind(out, appendOut)
-      sel <- order(out$bait_chr, out$bait_start)
-      out <- out[sel,]
-      
-      res = apply(out, 1, function(x){
-        lines = paste0(x["bait_chr"], "\t", x["bait_start"], "\t", x["bait_end"], "\t", x["otherEnd_chr"],":", x["otherEnd_start"], "-", x["otherEnd_end"], ",", x["score"],"\t", x["i"], "\t", ".") 
-        lines
-      })
-      res = gsub(" ", "", res)
+      if (nrow(out) > 0) {
+        ##this format requires a duplicate of each row, with bait/otherEnd reversed
+        out$i = seq(1,nrow(out)*2,2)
+        appendOut <- out[,c("otherEnd_chr", "otherEnd_start", "otherEnd_end", "bait_chr", "bait_start", "bait_end", "otherEnd_name", "score", "i")]
+        names(appendOut) <- names(out)
+        out <- rbind(out, appendOut)
+        sel <- order(out$bait_chr, out$bait_start)
+        out <- out[sel,]
+        
+        res = apply(out, 1, function(x){
+          lines = paste0(x["bait_chr"], "\t", x["bait_start"], "\t", x["bait_end"], "\t", x["otherEnd_chr"],":", x["otherEnd_start"], "-", x["otherEnd_end"], ",", x["score"],"\t", x["i"], "\t", ".") 
+          lines
+        })
+        res = gsub(" ", "", res)
+      } else {
+        res = character(0)
+      }
       writeLines(res, con=paste0(outfileprefix,"_washU_track.txt"))
 
       Rsamtools::bgzip(paste0(outfileprefix,"_washU_track.txt"),
@@ -2343,7 +2344,7 @@ exportToGI <- function(cd, scoreCol="score", cutoff=5, b2bcutoff=NULL,
 
 copyCD <- function(cd)
 {
-  if(class(cd) != "chicagoData") {stop ("cd is not a chicagoData object")}
+  if(!is(cd, "chicagoData")) {stop ("cd is not a chicagoData object")}
   newCD <- cd
   newCD@x <- copy(cd@x)
   newCD
